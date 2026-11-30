@@ -1,0 +1,31 @@
+groups:
+  - name: insurecore_operational_alerts
+    rules:
+      - alert: DuplicateSettlementAttemptSpike
+        expr: increase(insurecore_settlement_conflict_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Duplicate settlement conflict blocked by DB/idempotency guard"
+      - alert: UnauthorizedDocumentAccessSpike
+        expr: increase(insurecore_document_forbidden_total[5m]) > 3
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "Repeated unauthorized document access attempts detected"
+      - alert: DeadLetterQueueNonEmpty
+        expr: insurecore_worker_dlq_depth > 0
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: "Claim workflow background jobs in dead-letter queue require triage"
+      - alert: HighApiErrorRate
+        expr: rate(insurecore_http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "InsureCore API 5xx rate above 5%"

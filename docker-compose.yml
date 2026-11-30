@@ -1,0 +1,220 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: insurecore-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-insurecore}
+      POSTGRES_USER: ${POSTGRES_USER:-insurecore_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_pg_password_2026}
+    ports:
+      - "${POSTGRES_PORT:-5442}:5432"
+    volumes:
+      - insurecore_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-insurecore_app} -d ${POSTGRES_DB:-insurecore}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - insurecore_internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: insurecore-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_PORT:-6389}:6379"
+    volumes:
+      - insurecore_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - insurecore_internal
+
+  silo:
+    image: pgsty/silo:RELEASE.2026-10-26T00-00-00Z
+    container_name: insurecore-silo
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-insurecore_silo_key}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-insurecore_silo_secret_change_me}
+    ports:
+      - "${SILO_API_PORT:-9012}:9000"
+      - "${SILO_CONSOLE_PORT:-9013}:9001"
+    volumes:
+      - insurecore_silodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || wget -qO- http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - insurecore_internal
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    container_name: insurecore-mailpit
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1035}:1025"
+      - "${MAILPIT_UI_PORT:-8035}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - insurecore_internal
+
+  analytics:
+    build:
+      context: ./services/analytics
+      dockerfile: Dockerfile
+    container_name: insurecore-analytics
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://insurecore_app:change_me_local_pg_password_2026@postgres:5432/insurecore}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace_with_internal_service_shared_secret_0003}
+      DEFAULT_RATING_RULE_VERSION: ${DEFAULT_RATING_RULE_VERSION:-v2.1.0}
+      LOG_LEVEL: INFO
+    ports:
+      - "${ANALYTICS_PORT:-8012}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - insurecore_internal
+      - insurecore_edge
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: insurecore-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL:-postgresql://insurecore_app:change_me_local_pg_password_2026@postgres:5432/insurecore}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      ANALYTICS_SERVICE_URL: http://analytics:8000
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace_with_64_char_random_hex_access_secret_in_production_0001}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace_with_64_char_random_hex_refresh_secret_in_production_0002}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-7}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3012}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace_with_internal_service_shared_secret_0003}
+      S3_ENDPOINT: http://silo:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:${SILO_API_PORT:-9012}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-insurecore-evidence}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-insurecore_silo_key}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-insurecore_silo_secret_change_me}
+      S3_FORCE_PATH_STYLE: "true"
+      SIGNED_URL_TTL_SECONDS: ${SIGNED_URL_TTL_SECONDS:-60}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-whsec_insurecore_sandbox_signing_secret_2026}
+      WEBHOOK_MAX_AGE_SECONDS: ${WEBHOOK_MAX_AGE_SECONDS:-300}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: ${SMTP_FROM:-notifications@insurecore.local}
+    ports:
+      - "${API_PORT:-4012}:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      analytics:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - insurecore_internal
+      - insurecore_edge
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    container_name: insurecore-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://insurecore_app:change_me_local_pg_password_2026@postgres:5432/insurecore}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: ${SMTP_FROM:-notifications@insurecore.local}
+      S3_ENDPOINT: http://silo:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-insurecore-evidence}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-insurecore_silo_key}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-insurecore_silo_secret_change_me}
+      S3_FORCE_PATH_STYLE: "true"
+      WORKER_HEALTH_PORT: 4100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4100/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+    networks:
+      - insurecore_internal
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4012/api/v1}
+    container_name: insurecore-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4012/api/v1}
+    ports:
+      - "${WEB_PORT:-3012}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - insurecore_edge
+
+volumes:
+  insurecore_pgdata:
+  insurecore_redisdata:
+  insurecore_silodata:
+
+networks:
+  insurecore_internal:
+    driver: bridge
+  insurecore_edge:
+    driver: bridge

@@ -1,0 +1,243 @@
+{
+  "info": {
+    "name": "InsureCore API v1.0.1 Complete Collection",
+    "_postman_id": "insurecore-v1-collection-2026",
+    "description": "Covers all 12 domain modules, RBAC, IDOR checks, HMAC webhooks, and single-payout idempotency.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4012/api/v1"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "quoteId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "01. Health & Readiness",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/ready"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Ready 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Login as Agent (Marcus Vance)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"marcus.vance@synthetic.insurecore.test\", \"password\": \"InsureCore2026!\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Login 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. List Products",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/products"
+      }
+    },
+    {
+      "name": "04. Create Quote (Python Decimal Engine)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "pm-quote-{{$timestamp}}"
+          }
+        ],
+        "url": "{{baseUrl}}/quotes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"productId\": \"11111111-1111-4111-8111-111111111101\", \"coverageLimit\": 120000, \"deductible\": 1000, \"riskTier\": \"STANDARD\", \"territoryCode\": \"US-NE\", \"effectiveDate\": \"2026-12-01\", \"expirationDate\": \"2027-12-01\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Quote 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('quoteId', pm.response.json().data.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Bind Quote into Active Policy",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "pm-bind-{{quoteId}}"
+          }
+        ],
+        "url": "{{baseUrl}}/quotes/{{quoteId}}/bind"
+      }
+    },
+    {
+      "name": "06. Policy Detail (Endorsements & Renewals)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/policies/44444444-4444-4444-8444-444444444401"
+      }
+    },
+    {
+      "name": "07. List Claims",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/claims"
+      }
+    },
+    {
+      "name": "08. Login as Finance Officer (Hannah Lin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"hannah.lin@synthetic.insurecore.test\", \"password\": \"InsureCore2026!\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09. Duplicate Settlement Guard (Expect 409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "pm-dup-check-{{$timestamp}}"
+          }
+        ],
+        "url": "{{baseUrl}}/settlements/execute",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"claimId\": \"55555555-5555-4555-8555-555555555503\", \"paymentMethod\": \"ACH_SANDBOX\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Duplicate blocked 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. FastAPI Claims Analytics Summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/analytics/summary"
+      }
+    },
+    {
+      "name": "11. Immutable Audit Trail",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/audit-logs?limit=25"
+      }
+    }
+  ]
+}

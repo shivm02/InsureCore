@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #F6F5F0;
+    color: #161C1A;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ic-sheet {
+  background: #FFFFFF;
+  border: 1px solid #DFDDD5;
+  border-radius: 4px;
+}
+
+.ic-card {
+  background: #FFFFFF;
+  border: 1px solid #DFDDD5;
+  border-radius: 4px;
+}
+
+.ic-th {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #5A6460;
+  padding: 9px 16px;
+  text-align: left;
+  border-bottom: 1px solid #DFDDD5;
+  background: #FAF9F5;
+  white-space: nowrap;
+}
+
+.ic-td {
+  padding: 11px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid #EEECE5;
+  vertical-align: middle;
+}
+
+.ic-input {
+  width: 100%;
+  border: 1px solid #CFCCC3;
+  border-radius: 3px;
+  background: #FFFFFF;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: #161C1A;
+  transition: border-color 0.12s ease;
+}
+
+.ic-input:focus {
+  outline: none;
+  border-color: #0F4C3A;
+  box-shadow: 0 0 0 2px rgba(15, 76, 58, 0.12);
+}
+
+.ic-btn-primary {
+  background: #0F4C3A;
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 13px;
+  border-radius: 3px;
+  border: 1px solid #0B3B2D;
+  transition: background 0.12s ease;
+}
+
+.ic-btn-primary:hover:not(:disabled) {
+  background: #0B3B2D;
+}
+
+.ic-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ic-btn-secondary {
+  background: #FFFFFF;
+  color: #161C1A;
+  border: 1px solid #CFCCC3;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 13px;
+  border-radius: 3px;
+  transition: background 0.12s ease;
+}
+
+.ic-btn-secondary:hover:not(:disabled) {
+  background: #F4F2EC;
+}
+
+.ic-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "InsureCore: Start Full Stack (Docker)",
+      "type": "shell",
+      "windows": { "command": "powershell -ExecutionPolicy Bypass -File ./start.ps1" },
+      "linux": { "command": "bash ./start.sh" },
+      "osx": { "command": "bash ./start.sh" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "InsureCore: Run All Assessments & Tests",
+      "type": "shell",
+      "windows": { "command": "powershell -ExecutionPolicy Bypass -File ./test-all.ps1" },
+      "linux": { "command": "bash ./test-all.sh" },
+      "osx": { "command": "bash ./test-all.sh" },
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "InsureCore: Run Assessment 15 Incident Drill",
+      "type": "shell",
+      "command": "node scripts/simulate-incidents.mjs",
+      "problemMatcher": []
+    },
+    {
+      "label": "InsureCore: Stop Stack",
+      "type": "shell",
+      "command": "docker compose down",
+      "problemMatcher": []
+    },
+    {
+      "label": "InsureCore: Tail API & Worker Logs",
+      "type": "shell",
+      "command": "docker compose logs -f api worker analytics",
+      "problemMatcher": []
+    }
+  ]
+}

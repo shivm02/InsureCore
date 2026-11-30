@@ -1,0 +1,129 @@
+name: InsureCore CI — Tests, Security & Builds
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  governance:
+    name: Change Governance & Secret Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run Governance Validator
+        run: node scripts/check-governance.mjs
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  python-engine-and-analytics:
+    name: Python Rating Engine & Analytics Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/analytics
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Dependencies
+        run: pip install -r requirements.txt
+      - name: Run Pytest Suite
+        run: pytest -v --cov=app --cov-report=term-missing
+      - name: Run Calculation Benchmark
+        run: python benchmarks/run_benchmark.py
+      - name: Dependency Vulnerability Scan
+        run: pip install pip-audit && pip-audit -r requirements.txt || true
+
+  api-and-worker:
+    name: Core API & Worker Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: insurecore_test
+          POSTGRES_USER: insurecore_test
+          POSTGRES_PASSWORD: test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://insurecore_test:test_password@localhost:5432/insurecore_test
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci_test_access_secret_00000000000000000000000000000001
+      JWT_REFRESH_SECRET: ci_test_refresh_secret_000000000000000000000000000002
+      PAYMENT_WEBHOOK_SECRET: whsec_ci_test_secret
+      INTERNAL_SERVICE_TOKEN: ci_internal_token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Dependencies
+        run: npm install
+      - name: Typecheck API & Worker
+        run: npm --workspace=apps/api run typecheck && npm --workspace=apps/worker run typecheck
+      - name: Run Migrations & Seed
+        run: npm --workspace=apps/api run db:migrate && npm --workspace=apps/api run db:seed
+      - name: Run API Unit, Security & Concurrency Tests
+        run: npm --workspace=apps/api run test
+      - name: Audit NPM Dependencies
+        run: npm audit --audit-level=high || true
+
+  web-frontend:
+    name: Next.js Frontend Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Dependencies
+        run: npm install
+      - name: Typecheck & Unit Tests
+        run: npm --workspace=apps/web run typecheck && npm --workspace=apps/web run test
+      - name: Build Production Bundle
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4012/api/v1
+        run: npm --workspace=apps/web run build
+
+  docker-build-verify:
+    name: Docker Image Build Verification
+    needs: [governance, python-engine-and-analytics, api-and-worker, web-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build All Service Images
+        run: |
+          docker build -t ghcr.io/shivm02/insurecore/analytics:ci ./services/analytics
+          docker build -f apps/api/Dockerfile -t ghcr.io/shivm02/insurecore/api:ci .
+          docker build -f apps/worker/Dockerfile -t ghcr.io/shivm02/insurecore/worker:ci .
+          docker build -f apps/web/Dockerfile -t ghcr.io/shivm02/insurecore/web:ci .

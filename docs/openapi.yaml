@@ -1,0 +1,257 @@
+openapi: 3.1.0
+info:
+  title: InsureCore Digital Insurance Platform API
+  version: 1.0.1
+  description: |
+    Authoritative REST API contract for InsureCore (Project 12).
+    Covers authentication, KYC sandbox, products, Decimal quotes, underwriting referrals,
+    policy issuance, mid-term endorsements, renewals, claims, evidence signed URLs,
+    row-locked assessments, appeals, single-payout idempotent settlements, HMAC webhooks,
+    advisory FastAPI analytics, immutable audit trail, and DLQ recovery.
+servers:
+  - url: http://localhost:4012/api/v1
+    description: Local Docker Compose API
+  - url: https://insurecore.example.com/api/v1
+    description: Production HTTPS Reverse Proxy
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+            requestId: { type: string }
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+    CreateQuoteInput:
+      type: object
+      required: [productId, coverageLimit, deductible, effectiveDate, expirationDate]
+      properties:
+        productId: { type: string, format: uuid }
+        policyholderId: { type: string, format: uuid }
+        coverageLimit: { type: number, minimum: 1 }
+        deductible: { type: number, minimum: 0 }
+        riskTier: { type: string, enum: [PREFERRED, STANDARD, SUBSTANDARD, HIGH_RISK] }
+        territoryCode: { type: string, example: US-NE }
+        effectiveDate: { type: string, format: date }
+        expirationDate: { type: string, format: date }
+        priorClaimsCount: { type: integer, minimum: 0, maximum: 20 }
+        ruleVersion: { type: string, example: v2.1.0 }
+    UnderwriteInput:
+      type: object
+      required: [decision, notes]
+      properties:
+        decision: { type: string, enum: [APPROVE, DECLINE] }
+        notes: { type: string, minLength: 5 }
+    EndorsementInput:
+      type: object
+      required: [endorsementType, effectiveDate, rationale]
+      properties:
+        endorsementType: { type: string, enum: [COVERAGE_CHANGE, DEDUCTIBLE_CHANGE, ADD_INSURED, ASSET_UPDATE] }
+        effectiveDate: { type: string, format: date }
+        newCoverageLimit: { type: number }
+        newDeductible: { type: number }
+        rationale: { type: string, minLength: 5 }
+    CreateClaimInput:
+      type: object
+      required: [policyId, incidentDate, incidentCategory, incidentLocation, description, claimedAmount]
+      properties:
+        policyId: { type: string, format: uuid }
+        incidentDate: { type: string, format: date }
+        incidentCategory: { type: string, example: COLLISION }
+        incidentLocation: { type: string }
+        description: { type: string, minLength: 15 }
+        claimedAmount: { type: number, minimum: 0.01 }
+    AssessClaimInput:
+      type: object
+      required: [decision, rationale]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT, REQUEST_EVIDENCE] }
+        approvedAmount: { type: number, minimum: 0 }
+        rationale: { type: string, minLength: 8 }
+        expectedVersion: { type: integer, minimum: 1 }
+    AppealInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 15 }
+    ExecuteSettlementInput:
+      type: object
+      required: [claimId]
+      properties:
+        claimId: { type: string, format: uuid }
+        paymentMethod: { type: string, enum: [ACH_SANDBOX, WIRE_SANDBOX] }
+    PaymentWebhookEvent:
+      type: object
+      required: [eventId, eventType, providerReference]
+      properties:
+        eventId: { type: string }
+        eventType: { type: string, enum: [payout.settled, payout.failed, payout.reversed] }
+        providerReference: { type: string }
+paths:
+  /health:
+    get: { summary: Liveness check, responses: { '200': { description: OK } } }
+  /ready:
+    get: { summary: Readiness check verifying PostgreSQL, responses: { '200': { description: Ready }, '503': { description: Degraded } } }
+  /metrics:
+    get: { summary: Prometheus operational metrics, responses: { '200': { description: Prometheus text format } } }
+  /auth/login:
+    post:
+      summary: Authenticate user and issue JWT + rotating HttpOnly refresh cookie
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoginInput' } } }
+      responses: { '200': { description: OK }, '401': { description: Invalid credentials } }
+  /auth/refresh:
+    post: { summary: Rotate refresh token with reuse-detection family revocation, responses: { '200': { description: OK }, '401': { description: Revoked/Invalid } } }
+  /auth/logout:
+    post: { summary: Revoke active refresh session, responses: { '200': { description: Logged out } } }
+  /auth/me:
+    get: { summary: Current user profile with masked tax ID, security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+  /auth/kyc/verify:
+    post: { summary: Synthetic KYC sandbox verification (0000=FAILED, 9999=MANUAL_REVIEW, else=VERIFIED), security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+  /products:
+    get: { summary: List active insurance products and exclusions, responses: { '200': { description: OK } } }
+  /quotes:
+    get: { summary: List quotes scoped by role/ownership, security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+    post:
+      summary: Price quote via Python Decimal Rating Engine and persist
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: header, name: Idempotency-Key, schema: { type: string } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateQuoteInput' } } }
+      responses: { '201': { description: Created }, '422': { description: Validation error } }
+  /quotes/{id}/underwrite:
+    post:
+      summary: Underwriter approves or declines referred quote
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UnderwriteInput' } } }
+      responses: { '200': { description: OK }, '403': { description: Forbidden } }
+  /quotes/{id}/bind:
+    post:
+      summary: Bind approved/quoted offer into an ACTIVE policy
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '201': { description: Policy issued }, '409': { description: Underwriting required or already bound } }
+  /policies:
+    get: { summary: List policies scoped by role/ownership, security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+  /policies/{id}:
+    get:
+      summary: Policy detail including insured parties, endorsements, and renewals
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: OK }, '403': { description: Forbidden } }
+  /policies/{id}/endorsements:
+    post:
+      summary: Request mid-term endorsement with prorated Decimal delta
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EndorsementInput' } } }
+      responses: { '201': { description: Created } }
+  /policies/{id}/endorsements/{endorsementId}/decide:
+    post:
+      summary: Underwriter/Agent approves and applies or rejects endorsement
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: endorsementId, required: true, schema: { type: string, format: uuid } }
+      responses: { '200': { description: Endorsement decided } }
+  /policies/{id}/renewals:
+    post:
+      summary: Offer policy renewal using current active rating rules
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '201': { description: Renewal offered } }
+  /policies/{id}/renewals/{renewalId}/accept:
+    post:
+      summary: Accept renewal offer and issue successor term policy
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: renewalId, required: true, schema: { type: string, format: uuid } }
+      responses: { '201': { description: Renewed policy issued } }
+  /claims:
+    get: { summary: List claims scoped by role/ownership, security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+    post:
+      summary: Submit claim with automatic Python eligibility & completeness evaluation
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateClaimInput' } } }
+      responses: { '201': { description: Created }, '409': { description: Duplicate claim } }
+  /claims/{id}/documents:
+    post: { summary: Upload claim evidence (multipart/form-data) to private S3/Silo storage, security: [{ BearerAuth: [] }], responses: { '201': { description: Uploaded }, '403': { description: Forbidden } } }
+  /claims/{id}/documents/{docId}/download:
+    get: { summary: Issue 60s signed download URL after RBAC/ABAC verification, security: [{ BearerAuth: [] }], responses: { '200': { description: Signed URL }, '403': { description: Forbidden & audit-logged } } }
+  /claims/{id}/assign:
+    post: { summary: Assign claims officer and move to UNDER_REVIEW, security: [{ BearerAuth: [] }], responses: { '200': { description: Assigned } } }
+  /claims/{id}/assess:
+    post:
+      summary: Row-locked, version-checked claim assessment (APPROVE/REJECT/REQUEST_EVIDENCE)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AssessClaimInput' } } }
+      responses: { '200': { description: Assessed }, '409': { description: Conflict }, '422': { description: Missing evidence or ineligible } }
+  /claims/{id}/appeals:
+    post:
+      summary: Submit formal appeal on a REJECTED claim
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AppealInput' } } }
+      responses: { '201': { description: Appeal created } }
+  /claims/{id}/appeals/{appealId}/decide:
+    post: { summary: Claims Officer/Underwriter decides formal appeal, security: [{ BearerAuth: [] }], responses: { '200': { description: Appeal decided } } }
+  /settlements:
+    get: { summary: List settlements scoped by role/ownership, security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+  /settlements/execute:
+    post:
+      summary: Execute single-payout idempotent settlement (Capstone double-payout invariant)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 6, maxLength: 128 } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ExecuteSettlementInput' } } }
+      responses: { '201': { description: Settled }, '200': { description: Idempotent replay }, '409': { description: Duplicate payout blocked } }
+  /settlements/webhooks/payment:
+    post:
+      summary: HMAC-SHA256 verified payment sandbox webhook with replay window
+      parameters:
+        - { in: header, name: X-InsureCore-Signature, required: true, schema: { type: string } }
+        - { in: header, name: X-InsureCore-Timestamp, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PaymentWebhookEvent' } } }
+      responses: { '200': { description: Processed }, '401': { description: Invalid signature or expired timestamp } }
+  /analytics/summary:
+    get: { summary: Advisory FastAPI claims analytics & anomaly report, security: [{ BearerAuth: [] }], responses: { '200': { description: Report } } }
+  /audit-logs:
+    get: { summary: Query immutable append-only audit trail, security: [{ BearerAuth: [] }], responses: { '200': { description: Logs } } }
+  /admin/failed-jobs:
+    get: { summary: List BullMQ dead-letter failed jobs (Admin), security: [{ BearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/failed-jobs/{id}/replay:
+    post: { summary: Replay failed job safely (Admin), security: [{ BearerAuth: [] }], responses: { '200': { description: Replayed } } }
+  /admin/simulate-failed-job:
+    post: { summary: Trigger controlled dead-letter job for Assessment 15 incident drill (Admin), security: [{ BearerAuth: [] }], responses: { '201': { description: Simulated } } }

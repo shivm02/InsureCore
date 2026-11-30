@@ -1,0 +1,7 @@
+# InsureCore Change Governance (Assessment 10)
+/services/analytics/app/engine/rules/   @shivm02
+/services/analytics/app/engine/         @shivm02
+/db/migrations/                         @shivm02
+/apps/api/src/middleware/               @shivm02
+/.github/workflows/                     @shivm02
+/infra/                                 @shivm02

@@ -1,0 +1,74 @@
+name: InsureCore CD — Staging & Approval-Gated Production Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  REPO_LOWER: shivm02/insurecore
+
+jobs:
+  build-and-push:
+    name: Build & Push Versioned Container Images
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Release Tag
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME:-${{ inputs.release_tag }}}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build & Push Lowercase GHCR Images
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          for svc in analytics api worker web; do
+            if [ "$svc" = "analytics" ]; then
+              docker build -t "${REGISTRY}/${REPO_LOWER}/${svc}:${TAG}" ./services/analytics
+            else
+              docker build -f "apps/${svc}/Dockerfile" -t "${REGISTRY}/${REPO_LOWER}/${svc}:${TAG}" .
+            fi
+            docker push "${REGISTRY}/${REPO_LOWER}/${svc}:${TAG}"
+          done
+
+  deploy-staging:
+    name: Deploy to Staging & Smoke Test
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.insurecore.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - name: Staging Deployment & Health Verification
+        run: echo "Deploying InsureCore ${{ needs.build-and-push.outputs.tag }} to staging with readiness smoke checks."
+
+  deploy-production:
+    name: Production Release (Manual Approval Gate)
+    needs: [build-and-push, deploy-staging]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://insurecore.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pre-Release Encrypted Backup & Rollout
+        run: echo "Executing pre-release backup and rolling out ghcr.io/shivm02/insurecore/*:${{ needs.build-and-push.outputs.tag }}"

@@ -1,0 +1,12 @@
+{
+  "editor.formatOnSave": true,
+  "editor.tabSize": 2,
+  "files.eol": "\n",
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "python.defaultInterpreterPath": "${workspaceFolder}/services/analytics/.venv/bin/python",
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.next": true,
+    "**/dist": true
+  }
+}
