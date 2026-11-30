@@ -1,4 +1,4 @@
-name: InsureCore CI — Tests, Security & Builds
+name: InsureCore CI â€” Tests, Security & Builds
 
 on:
   pull_request:
@@ -41,7 +41,7 @@ jobs:
       - name: Install Dependencies
         run: pip install -r requirements.txt
       - name: Run Pytest Suite
-        run: pytest -v --cov=app --cov-report=term-missing
+        run: python -m pytest -v --cov=app --cov-report=term-missing
       - name: Run Calculation Benchmark
         run: python benchmarks/run_benchmark.py
       - name: Dependency Vulnerability Scan
@@ -85,7 +85,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - name: Install Dependencies
         run: npm install
       - name: Typecheck API & Worker
@@ -105,7 +104,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - name: Install Dependencies
         run: npm install
       - name: Typecheck & Unit Tests
